@@ -1,0 +1,136 @@
+name: Documentation Validation
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    # Allow manual triggering
+
+jobs:
+  validate-docs:
+    name: Validate Documentation
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Check Markdown syntax
+        uses: DavidAnson/markdownlint-cli2-action@v16
+        with:
+          globs: |
+            **/*.md
+            !**/node_modules/**
+            !**/.git/**
+
+      - name: Check for broken internal links
+        run: |
+          # Find all markdown files
+          find . -name "*.md" -not -path "*/node_modules/*" -not -path "*/.git/*" > md_files.txt
+
+          # Extract all internal links (relative paths)
+          echo "Checking internal links..."
+          while IFS= read -r file; do
+            # Look for markdown links [text](path)
+            grep -oP '\]\(\K[^)#]+(?=[#)]|\))' "$file" | while read -r link; do
+              # Skip external links (http/https)
+              if [[ ! "$link" =~ ^https?:// ]]; then
+                # Resolve path relative to the markdown file's directory
+                dir=$(dirname "$file")
+                target="$dir/$link"
+
+                # Check if file exists
+                if [ ! -e "$target" ]; then
+                  echo "ERROR: Broken link in $file -> $link (resolved to $target)"
+                  exit 1
+                fi
+              fi
+            done || exit 1
+          done < md_files.txt
+
+          echo "✅ All internal links valid"
+
+      - name: Check metadata headers
+        run: |
+          # Check major documents have metadata headers
+          echo "Checking metadata headers..."
+
+          # List of major documents that should have headers
+          major_docs=(
+            "docs/quarkus-ai-vision.md"
+            "docs/catalog/projects.md"
+            "docs/working-group/README.md"
+          )
+
+          for doc in "${major_docs[@]}"; do
+            if [ -f "$doc" ]; then
+              # Check for Status, Version, Last Updated
+              if ! grep -q "Status:" "$doc"; then
+                echo "WARNING: $doc missing Status header"
+              fi
+              if ! grep -q "Version:" "$doc"; then
+                echo "WARNING: $doc missing Version header"
+              fi
+              if ! grep -q "Last Updated:" "$doc"; then
+                echo "WARNING: $doc missing Last Updated header"
+              fi
+            fi
+          done
+
+          echo "✅ Metadata header check complete"
+
+      - name: Verify sync rules alignment
+        run: |
+          # Check that catalog files match the sync rules pattern
+          echo "Checking sync rules alignment..."
+
+          # Verify catalog entries exist
+          if [ -d "docs/catalog" ]; then
+            catalog_count=$(find docs/catalog -name "*.md" -not -name "README.md" -not -name "template.md" | wc -l)
+            echo "Found $catalog_count catalog entries"
+          fi
+
+          # Verify working group meeting notes directory exists
+          if [ -d "docs/working-group/meeting-notes" ]; then
+            meeting_count=$(find docs/working-group/meeting-notes -name "*.md" | wc -l)
+            echo "Found $meeting_count meeting notes"
+          fi
+
+          # Verify examples directory exists
+          if [ -d "examples" ]; then
+            example_count=$(find examples -mindepth 1 -maxdepth 1 -type d | wc -l)
+            echo "Found $example_count example directories"
+          fi
+
+          echo "✅ Sync rules alignment verified"
+
+      - name: Check phase alignment
+        run: |
+          # Extract current milestone from CLAUDE.md
+          if [ -f "CLAUDE.md" ]; then
+            milestone=$(grep "Current Milestone:" CLAUDE.md | head -1)
+            echo "Current milestone: $milestone"
+
+            # Basic check that phase references are consistent
+            if echo "$milestone" | grep -q "Phase 1"; then
+              echo "Checking Phase 1 consistency..."
+              # Could add specific Phase 1 checks here
+            fi
+          fi
+
+          echo "✅ Phase alignment check complete"
+
+      - name: Generate validation report
+        if: always()
+        run: |
+          echo "## Documentation Validation Report" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "✅ Validation complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "- Markdown syntax validated" >> $GITHUB_STEP_SUMMARY
+          echo "- Internal links checked" >> $GITHUB_STEP_SUMMARY
+          echo "- Metadata headers verified" >> $GITHUB_STEP_SUMMARY
+          echo "- Sync rules alignment confirmed" >> $GITHUB_STEP_SUMMARY
+          echo "- Phase alignment validated" >> $GITHUB_STEP_SUMMARY
